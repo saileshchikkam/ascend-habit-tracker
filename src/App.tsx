@@ -1,6 +1,8 @@
 import { motion } from 'framer-motion'
 import { Plus } from 'lucide-react'
 import { useState, useEffect } from 'react'
+import { onAuthStateChanged } from 'firebase/auth'
+import { auth } from './lib/firebase'
 import { useAppState } from './context/AppStateContext'
 import { useNotificationScheduler } from './hooks/useNotificationScheduler'
 import { AnimatedBackground } from './components/layout/AnimatedBackground'
@@ -39,7 +41,6 @@ function Shell() {
           <TodayMission />
           <DisciplineSpotlight habits={state.habits} />
           <div className="flex flex-col gap-6 flex-1 h-full min-h-[600px]">
-            {/* Top Row: Daily Todos & Focus Reactor */}
             <div className="grid gap-6 md:grid-cols-2">
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
@@ -58,7 +59,6 @@ function Shell() {
               </motion.div>
             </div>
 
-            {/* Bottom Section: Habits */}
             <div className="flex flex-col gap-4 flex-1">
               <div className="font-display text-2xl font-bold text-white px-2 mt-2">Your Habits</div>
               <div className="flex-1 overflow-y-auto pr-2 grid gap-4 sm:grid-cols-2 content-start">
@@ -79,7 +79,11 @@ function Shell() {
                       <HabitCard
                         habit={h}
                         onToggle={() => toggleHabit(h.id)}
-                        onRelapse={h.category === 'discipline' || h.category === 'dopamine' ? () => relapseHabit(h.id) : undefined}
+                        onRelapse={
+                          h.category === 'discipline' || h.category === 'dopamine'
+                            ? () => relapseHabit(h.id)
+                            : undefined
+                        }
                         onRemove={() => removeHabit(h.id)}
                       />
                     </motion.div>
@@ -112,7 +116,11 @@ function Shell() {
                   <HabitCard
                     habit={h}
                     onToggle={() => toggleHabit(h.id)}
-                    onRelapse={h.category === 'discipline' || h.category === 'dopamine' ? () => relapseHabit(h.id) : undefined}
+                    onRelapse={
+                      h.category === 'discipline' || h.category === 'dopamine'
+                        ? () => relapseHabit(h.id)
+                        : undefined
+                    }
                     onRemove={() => removeHabit(h.id)}
                   />
                 </motion.div>
@@ -131,45 +139,54 @@ function Shell() {
   )
 }
 
+// Full-screen loading spinner
+function LoadingScreen() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center">
+      <div className="flex flex-col items-center gap-4">
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-v-purple to-v-cyan shadow-[0_0_30px_rgba(139,92,246,0.5)]">
+          <svg className="h-7 w-7 animate-spin text-white" viewBox="0 0 24 24" fill="none">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+          </svg>
+        </div>
+        <div className="text-sm text-v-muted tracking-wider uppercase font-medium">Loading Ascend...</div>
+      </div>
+    </div>
+  )
+}
+
 export function App() {
   const [modalOpen, setModalOpen] = useState(false)
   const { addHabit, state } = useAppState()
-  const [user, setUser] = useState<{ uid: string; displayName: string | null } | null>(null)
-  const [isInitializing, setIsInitializing] = useState(true)
+  const [authReady, setAuthReady] = useState(false)
+  const [isLoggedIn, setIsLoggedIn] = useState(false)
 
+  // Single auth listener — AppStateContext also listens but this controls render gating
   useEffect(() => {
-    let unsubscribe: (() => void) | undefined
-    let mounted = true
-
-    // Listen for Firebase Auth state changes
-    import('./lib/firebase').then(({ auth }) => {
-      if (!mounted) return
-      unsubscribe = auth.onAuthStateChanged((u) => {
-        if (u) {
-          setUser({ uid: u.uid, displayName: u.displayName })
-        } else {
-          setUser(null)
-        }
-        setIsInitializing(false)
-      })
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      setIsLoggedIn(!!u)
+      setAuthReady(true)
     })
-
-    return () => {
-      mounted = false
-      unsubscribe?.()
-    }
+    return unsubscribe
   }, [])
 
   const handleLogout = async () => {
-    const { auth } = await import('./lib/firebase')
     await auth.signOut()
   }
 
-  if (isInitializing) {
-    return null // Or a loading spinner
+  if (!authReady) {
+    return (
+      <>
+        <AnimatedBackground />
+        <div className="relative min-h-dvh z-10">
+          <LoadingScreen />
+        </div>
+      </>
+    )
   }
 
-  if (!user) {
+  if (!isLoggedIn) {
     return (
       <>
         <AnimatedBackground />
@@ -186,7 +203,11 @@ export function App() {
       <motion.div className="relative min-h-dvh z-10 flex flex-col">
         <Header onLogout={handleLogout} />
         <main className="relative flex-1 w-full pt-6">
-          {!state.onboardingComplete && state.habits.length === 0 ? <OnboardingView /> : <Shell />}
+          {!state.onboardingComplete && state.habits.length === 0 ? (
+            <OnboardingView />
+          ) : (
+            <Shell />
+          )}
         </main>
 
         <Footer />
