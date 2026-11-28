@@ -84,6 +84,7 @@ export function HabitCard(props: {
               isCompletedToday ? `ring-2 ${a.toggle}` : ''
             }`}
             aria-label="Toggle today"
+            aria-pressed={props.habit.completedToday}
           >
             <Check className={`h-4 w-4 ${isCompletedToday ? a.chip.split(' ')[1] : ''}`} />
           </motion.button>

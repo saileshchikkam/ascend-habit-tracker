@@ -4,10 +4,10 @@ import { STORAGE_KEY } from '../types'
 import { recomputeAllHabits } from './rehydrate'
 import { applyDailyRollover, dayKey } from './habits'
 
-export function loadState(): AppState {
+export function loadState(key = STORAGE_KEY): AppState {
   const base = createInitialState()
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(key)
     if (!raw) return base
     const parsed = JSON.parse(raw) as Partial<AppState>
     if (!parsed || typeof parsed !== 'object') return base
@@ -15,7 +15,7 @@ export function loadState(): AppState {
     const merged: AppState = {
       ...base,
       ...parsed,
-      habits: Array.isArray(parsed.habits) && parsed.habits.length ? parsed.habits : base.habits,
+      habits: Array.isArray(parsed.habits) ? parsed.habits : base.habits,
       journal: Array.isArray(parsed.journal) ? parsed.journal : base.journal,
       moodByDate: parsed.moodByDate && typeof parsed.moodByDate === 'object' ? parsed.moodByDate : {},
       todos: parsed.todos && typeof parsed.todos === 'object' ? parsed.todos : {},
@@ -45,6 +45,9 @@ export function loadState(): AppState {
   }
 }
 
-export function saveState(state: AppState) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+export function saveState(state: AppState, key = STORAGE_KEY): boolean {
+  try { localStorage.setItem(key, JSON.stringify(state)); return true } catch { return false }
 }
+export const guestKey = 'ascend-guest-v4'
+export const accountKey = (uid: string) => 'ascend-account-v4:' + uid
+

@@ -68,3 +68,8 @@ See `.env.example` for all variables. Email/SMS test buttons in **Settings** cal
 | `npm run dev:full` | UI and API together |
 | `npm run build` | Production build |
 | `npm run preview` | Preview production build |
+
+## Portfolio release: device mode and persistence
+Choose **Continue on this device** for a no-account demo, backed by a dedicated browser storage key. Guest state never uploads to Firestore. Cloud sign-in requires the existing Firebase public configuration; no new Firebase resources or billing are enabled. Cloud data uses an authoritative revisioned snapshot in the existing owner-only user document; legacy subcollections remain untouched. Stale or oversized cloud writes are refused, with a visible status; export your local backup before reload if sync is paused. The legacy global backup is intentionally not imported because its owner cannot be verified. Cloud snapshot migration occurs only on an edit. Browser storage is not encrypted and is not a substitute for backup. Focus timer works while mounted; navigating away/reloading ends the session. Browser reminders require an open app and notification permission. Email/SMS are local development only, not deployed. Vercel static deployment retains the existing domain.
+
+Run `npm ci`, `npm run build`, `npx tsx --test tests/habits.test.ts`. Browser CI verifies actual guest-mode persistence, completion and deletion after reload, account/guest separation, focus pause/resume and JSON export. Real Firebase authentication and cloud synchronization require separately configured credentials and verification; do not claim live cloud validation based on guest tests.

@@ -1,8 +1,7 @@
 import { motion } from 'framer-motion'
 import { Plus } from 'lucide-react'
-import { useState, useEffect } from 'react'
-import { onAuthStateChanged } from 'firebase/auth'
-import { auth } from './lib/firebase'
+import { useState } from 'react'
+import { firebaseConfigured } from './lib/firebase'
 import { useAppState } from './context/AppStateContext'
 import { useNotificationScheduler } from './hooks/useNotificationScheduler'
 import { AnimatedBackground } from './components/layout/AnimatedBackground'
@@ -158,24 +157,10 @@ function LoadingScreen() {
 
 export function App() {
   const [modalOpen, setModalOpen] = useState(false)
-  const { addHabit, state } = useAppState()
-  const [authReady, setAuthReady] = useState(false)
-  const [isLoggedIn, setIsLoggedIn] = useState(false)
+  const { addHabit, state, mode, persistenceStatus, enterGuest, exitSession } = useAppState()
+  const handleLogout = exitSession
 
-  // Single auth listener — AppStateContext also listens but this controls render gating
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (u) => {
-      setIsLoggedIn(!!u)
-      setAuthReady(true)
-    })
-    return unsubscribe
-  }, [])
-
-  const handleLogout = async () => {
-    await auth.signOut()
-  }
-
-  if (!authReady) {
+  if (mode === 'loading') {
     return (
       <>
         <AnimatedBackground />
@@ -186,12 +171,13 @@ export function App() {
     )
   }
 
-  if (!isLoggedIn) {
+  if (mode === 'signed-out') {
     return (
       <>
         <AnimatedBackground />
         <div className="relative min-h-dvh z-10 flex flex-col">
-          <AuthView />
+          <div className="mx-auto w-full max-w-lg px-4 pt-6"><button type="button" onClick={enterGuest} className="w-full rounded-2xl border border-v-cyan/40 bg-v-cyan/10 px-5 py-4 text-white font-semibold">Continue on this device</button><p className="mt-2 text-xs text-v-muted text-center">No account required. Data stays in this browser; export backups in Settings.</p>{!firebaseConfigured&&<p className="mt-3 text-sm text-v-muted text-center">Cloud sign-in is not configured on this deployment.</p>}</div>
+          {firebaseConfigured && <AuthView />}
         </div>
       </>
     )
@@ -202,6 +188,7 @@ export function App() {
       <AnimatedBackground />
       <motion.div className="relative min-h-dvh z-10 flex flex-col">
         <Header onLogout={handleLogout} />
+        <div role="status" data-testid="persistence-status" className="mx-auto w-full max-w-[1600px] px-4 pt-3 text-xs text-v-muted">{persistenceStatus}</div>
         <main className="relative flex-1 w-full pt-6">
           {!state.onboardingComplete && state.habits.length === 0 ? (
             <OnboardingView />

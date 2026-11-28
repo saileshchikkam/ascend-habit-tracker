@@ -34,31 +34,22 @@ export function computeStreak(
     return streak
   }
 
-  if (completions[dayKey(anchor)]) return walk(anchor)
+  const active = (value: boolean | Habit['completionHistory'][string] | undefined) => typeof value === 'boolean' ? value : Boolean(value?.completed || value?.frozen)
+  if (active(completions[dayKey(anchor)])) return walk(anchor)
   const y = subDays(anchor, 1)
-  if (completions[dayKey(y)]) return walk(y)
+  if (active(completions[dayKey(y)])) return walk(y)
   return 0
 }
 
 export function computeBestStreak(completions: Record<string, boolean> | Habit['completionHistory'], chainStart?: string): number {
-  const days = Object.keys(completions)
-    .filter((k) => {
-      const value = completions[k]
-      const completed = typeof value === 'boolean' ? value : value?.completed
-      const frozen = typeof value === 'boolean' ? false : value?.frozen
-      return (completed || frozen) && (!chainStart || k >= chainStart)
-    })
-    .map((k) => parseISO(k))
-    .sort((a, b) => a.getTime() - b.getTime())
-  if (!days.length) return 0
-  let best = 1
-  let cur = 1
-  for (let i = 1; i < days.length; i++) {
-    const diff = differenceInCalendarDays(days[i]!, days[i - 1]!)
-    if (diff === 1) cur++
-    else if (diff === 0) continue
-    else cur = 1
-    best = Math.max(best, cur)
+  const days = Object.keys(completions).filter(k => (!chainStart || k >= chainStart) && (typeof completions[k] === 'boolean' ? completions[k] : (completions[k] as Habit['completionHistory'][string])?.completed || (completions[k] as Habit['completionHistory'][string])?.frozen)).sort()
+  let best = 0, current = 0, previous: string | undefined
+  for (const day of days) {
+    if (previous && differenceInCalendarDays(parseISO(day), parseISO(previous)) !== 1) current = 0
+    const record = completions[day]
+    if (typeof record === 'boolean' ? record : record?.completed && !record.frozen) current++
+    best = Math.max(best, current)
+    previous = day
   }
   return best
 }
@@ -70,6 +61,7 @@ export function completionRate(habit: Habit, lastDays: number): number {
   for (let i = 0; i < lastDays; i++) {
     const d = subDays(end, i)
     const key = dayKey(d)
+    if (key < habit.createdAt.slice(0,10)) continue
     total++
     if (isHabitCompletedOn(habit, key)) done++
   }
@@ -150,7 +142,7 @@ function completedMapFromHistory(habit: Partial<Habit>) {
 }
 
 export function isHabitCompletedOn(habit: Habit, date: string): boolean {
-  return Boolean(habit.completionHistory?.[date]?.completed || habit.completions?.[date])
+  return Boolean(habit.completionHistory?.[date]?.completed ?? habit.completions?.[date])
 }
 
 export function normalizeHabit(raw: Partial<Habit>, today = dayKey(new Date())): Habit {
@@ -179,7 +171,7 @@ export function normalizeHabit(raw: Partial<Habit>, today = dayKey(new Date())):
     xpReward: raw.xpReward || meta.xpReward,
     lastRelapse: raw.lastRelapse,
     chainStart: raw.chainStart,
-    createdAt: raw.createdAt || today,
+    createdAt: (raw.createdAt || today).slice(0,10),
     updatedAt: raw.updatedAt || new Date().toISOString(),
   }
   return recomputeHabitStats(base, today)
@@ -201,22 +193,18 @@ export function recomputeHabitStats(habit: Habit, today = dayKey(new Date())): H
 }
 
 export function applyDailyRollover(state: AppState, today = dayKey(new Date())): AppState {
-  if (state.lastActiveDate === today) {
-    return {
-      ...state,
-      habits: state.habits.map((habit) => recomputeHabitStats(normalizeHabit(habit, today), today)),
-    }
-  }
+  if (state.lastActiveDate >= today) return state
 
   let streakFreezes = state.streakFreezes ?? 0
   const lastActive = parseISO(state.lastActiveDate)
   const todayDate = parseISO(today)
   const daysDiff = differenceInCalendarDays(todayDate, lastActive)
+  if (!Number.isFinite(daysDiff) || daysDiff <= 0) return {...state,lastActiveDate:today}
 
   let habits = [...state.habits]
 
   // Catch up for each day missed
-  for (let i = 1; i <= daysDiff; i++) {
+  for (let i = Math.max(1, daysDiff - 366); i <= daysDiff; i++) {
     const d = subDays(todayDate, daysDiff - i)
     const currentKey = dayKey(d)
     const yesterday = dayKey(subDays(d, 1))
@@ -231,7 +219,7 @@ export function applyDailyRollover(state: AppState, today = dayKey(new Date())):
       const missed = wasDue && !isHabitCompletedOn(habit, yesterday)
 
       if (missed && !history[yesterday]?.frozen && !history[yesterday]?.completed) {
-        if (state.notificationSettings.streakFreezeEnabled && streakFreezes > 0 && habit.streak > 0) {
+        if (state.notificationSettings.streakFreezeEnabled && streakFreezes > 0 && computeStreak(history, subDays(d, 2), habit.chainStart) > 0) {
           streakFreezes -= 1
           history[yesterday] = { ...history[yesterday], completed: false, missed: false, frozen: true }
         } else {
@@ -256,6 +244,6 @@ export function applyDailyRollover(state: AppState, today = dayKey(new Date())):
     habits, 
     streakFreezes, 
     lastActiveDate: today,
-    xpToday: state.lastActiveDate !== today ? {} : state.xpToday 
+    xpToday: state.xpToday 
   }
 }

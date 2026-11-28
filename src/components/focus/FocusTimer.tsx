@@ -12,25 +12,19 @@ export function FocusTimer() {
   const [ambient, setAmbient] = useState(false)
   const audioRef = useRef<AudioContext | null>(null)
 
-  useEffect(() => {
-    if (!running) setSeconds(targetMinutes * 60)
-  }, [targetMinutes, running])
-
+  const deadline = useRef(0)
   useEffect(() => {
     if (!running) return
-    const id = window.setInterval(() => {
-      setSeconds((s) => (s <= 1 ? 0 : s - 1))
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [running])
-
-  useEffect(() => {
-    if (seconds === 0 && running) {
-      registerFocusSession(targetMinutes)
-      setRunning(false)
-      setSeconds(targetSeconds)
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((deadline.current-Date.now())/1000))
+      setSeconds(remaining)
+      if(remaining===0 && deadline.current!==0){
+        deadline.current=0;setRunning(false);registerFocusSession(targetMinutes);setSeconds(targetSeconds)
+      }
     }
-  }, [seconds, running, registerFocusSession, targetSeconds])
+    const id=window.setInterval(tick,250)
+    return ()=>window.clearInterval(id)
+  },[running,registerFocusSession,targetMinutes,targetSeconds])
 
   useEffect(() => {
     if (!ambient || !running) {
@@ -74,7 +68,7 @@ export function FocusTimer() {
                 key={minutes}
                 type="button"
                 disabled={running}
-                onClick={() => setTargetMinutes(minutes)}
+                onClick={() => {setTargetMinutes(minutes);setSeconds(minutes*60)}}
                 className={`rounded-lg border px-3 py-1 text-xs font-semibold transition disabled:opacity-50 ${
                   targetMinutes === minutes
                     ? 'border-v-cyan/50 bg-v-cyan/15 text-white'
@@ -99,7 +93,7 @@ export function FocusTimer() {
           <button
             type="button"
             onClick={() => {
-              setRunning(false)
+              deadline.current=0;setRunning(false)
               setSeconds(targetSeconds)
             }}
             className="rounded-xl border border-white/10 bg-white/5 p-2 text-white hover:bg-white/10"
@@ -110,7 +104,7 @@ export function FocusTimer() {
           <motion.button
             type="button"
             whileTap={{ scale: 0.96 }}
-            onClick={() => setRunning((r) => !r)}
+            onClick={() => { if(running){setSeconds(Math.max(0,Math.ceil((deadline.current-Date.now())/1000)));deadline.current=0;setRunning(false)}else{deadline.current=Date.now()+seconds*1000;setRunning(true)} }}
             className="rounded-xl bg-gradient-to-r from-v-purple to-v-cyan px-4 py-2 text-sm font-bold text-white shadow-[0_0_30px_rgba(139,92,246,0.35)]"
           >
             {running ? (

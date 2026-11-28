@@ -1,7 +1,7 @@
 import { fetchStateFromFirestore, syncStateToFirestore } from '../lib/db'
 import { createInitialState } from '../lib/defaults'
-import { auth } from '../lib/firebase'
-import { loadState, saveState } from '../lib/storage'
+import { auth, firebaseConfigured } from '../lib/firebase'
+import { loadState, saveState, guestKey, accountKey } from '../lib/storage'
 import type { AppState, Habit, HabitCategory, HabitColor, JournalEntry, ViewId } from '../types'
 import {
   CATEGORY_META,
@@ -22,6 +22,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useRef,
   type ReactNode,
 } from 'react'
 
@@ -35,6 +36,10 @@ type AddHabitInput = {
 
 type AppContextValue = {
   state: AppState
+  mode: 'loading' | 'signed-out' | 'guest' | 'account'
+  persistenceStatus: string
+  enterGuest: () => void
+  exitSession: () => Promise<void>
   activeView: ViewId
   setActiveView: (v: ViewId) => void
   sidebarCollapsed: boolean
@@ -115,53 +120,73 @@ function evaluateAchievements(prev: AppState, next: AppState): AppState {
 }
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AppState>(() => applyDailyRollover(loadState()))
-  const [loading, setLoading] = useState(true)
+  const [state, setState] = useState<AppState>(createInitialState)
+  const [mode, setMode] = useState<AppContextValue['mode']>('loading')
+  const [persistenceStatus,setPersistenceStatus] = useState('Loading…')
   const [activeView, setActiveView] = useState<ViewId>('dashboard')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [userId, setUserId] = useState<string | null>(null)
-
-  // Listen for auth state
-  useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged((u) => {
-      if (u) {
-        setUserId(u.uid)
-      } else {
-        setUserId(null)
-        setState(applyDailyRollover(createInitialState())) // clear state on logout
-        setLoading(false)
+  const [userId,setUserId] = useState<string|null>(null)
+  const session = useRef(0)
+  const revision = useRef(0)
+  const cloudAllowed = useRef(false)
+  const initialState = useRef<AppState|null>(null)
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const enterGuest = useCallback(()=>{
+    session.current++; cloudAllowed.current=false; setUserId(null);setActiveView('dashboard')
+    const next=loadState(guestKey);initialState.current=next;setState(next)
+    setMode('guest');setPersistenceStatus('Device only · saved in this browser')
+    try{sessionStorage.setItem('ascend-guest-active','1')}catch{}
+  },[])
+  const exitSession = useCallback(async()=>{
+    session.current++;cloudAllowed.current=false
+    try{sessionStorage.removeItem('ascend-guest-active')}catch{}
+    setUserId(null);setState(createInitialState());setMode('signed-out');setActiveView('dashboard')
+    if(firebaseConfigured && auth.currentUser)await auth.signOut()
+  },[])
+  useEffect(()=>{
+    const signedOut=()=>{
+      session.current++;cloudAllowed.current=false;setUserId(null)
+      let guest=false;try{guest=sessionStorage.getItem('ascend-guest-active')==='1'}catch{}
+      if(guest)enterGuest();else{setState(createInitialState());setMode('signed-out')}
+    }
+    if(!firebaseConfigured){signedOut();return}
+    return auth.onAuthStateChanged(async u=>{
+      if(!u){signedOut();return}
+      const token=++session.current;cloudAllowed.current=false;setMode('loading');setUserId(u.uid);setActiveView('dashboard')
+      try{
+        const loaded=await fetchStateFromFirestore(u.uid)
+        if(token!==session.current)return
+        revision.current=loaded.revision;cloudAllowed.current=true
+        const next=loaded.state;initialState.current=next;setState(next);setMode('account');setPersistenceStatus('Cloud loaded · device backup enabled')
+      }catch{
+        if(token!==session.current)return
+        const next=loadState(accountKey(u.uid));initialState.current=next;setState(next);setMode('account')
+        setPersistenceStatus('Cloud unavailable · device backup only; export before reloading')
       }
     })
-    return unsubscribe
-  }, [])
-
-  // Fetch initial state from Firestore when user logs in
-  useEffect(() => {
-    if (!userId) return
-    let mounted = true
-    setLoading(true)
-    fetchStateFromFirestore(userId).then((s) => {
-      if (mounted) {
-        // Evaluate achievements on initial load in case rollover triggered something
-        const evaluated = evaluateAchievements(s, s)
-        setState(evaluated)
-        setLoading(false)
-      }
-    })
-    return () => { mounted = false }
-  }, [userId])
-
-  // Save state back to Firestore and local storage as backup whenever it changes
-  // Added debouncing to prevent excessive Firestore writes
-  useEffect(() => {
-    if (loading || !userId) return
-    const timer = setTimeout(() => {
-      syncStateToFirestore(userId, state)
-      saveState(state) // Fallback local save
-    }, 1000)
-    return () => clearTimeout(timer)
-  }, [state, userId, loading])
-
+  },[enterGuest])
+  useEffect(()=>{
+    if(mode!=='guest' && mode!=='account')return
+    const key=mode==='guest'?guestKey:accountKey(userId!)
+    const saved=saveState(state,key)
+    if(!saved)setPersistenceStatus('Device storage unavailable · export your data')
+    if(mode==='guest'){if(saved)setPersistenceStatus('Device only · saved in this browser');return}
+    if(state===initialState.current || !userId || !cloudAllowed.current)return
+    const token=session.current
+    const timer=window.setTimeout(()=>{
+      queue.current=queue.current.catch(()=>{}).then(async()=>{
+        if(token!==session.current||!cloudAllowed.current)return
+        try{
+          setPersistenceStatus('Syncing…')
+          const next=await syncStateToFirestore(userId,state,revision.current)
+          if(token===session.current){revision.current=next;setPersistenceStatus(saved?'Cloud synced · device backup saved':'Cloud synced · device backup unavailable')}
+        }catch{
+          if(token===session.current){cloudAllowed.current=false;setPersistenceStatus('Cloud sync paused · export device backup before reloading')}
+        }
+      })
+    },700)
+    return ()=>window.clearTimeout(timer)
+  },[state,mode,userId])
   useEffect(() => {
     const id = window.setInterval(() => {
       setState((s) => {
@@ -177,7 +202,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const setWithAchievements = useCallback((updater: (s: AppState) => AppState) => {
     setState((s) => {
-      const draft = updater(s)
+      const draft = updater(applyDailyRollover(s))
       const maxStreak = draft.habits.reduce((m, h) => Math.max(m, h.streak), 0)
       const milestones = new Set([7, 30, 100])
       const prevMax = s.habits.reduce((m, h) => Math.max(m, h.streak), 0)
@@ -197,6 +222,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const toggleHabit = useCallback(
     (id: string) => {
       setWithAchievements((s) => {
+        if (!s.habits.some(h => h.id === id)) return s
         const habits = s.habits.map((h) => {
           if (h.id !== id) return h
           const key = dayKey(new Date())
@@ -250,6 +276,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           }
           return recomputeHabitStats(next)
         })
+        const previous = s.habits.find(h => h.id === id)!
+        const today = dayKey(new Date())
+        const refund = isHabitCompletedOn(previous,today) ? previous.completionHistory[today]?.xpEarned ?? previous.xpReward : 0
         const notifications = [
           {
             id: crypto.randomUUID(),
@@ -261,7 +290,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           },
           ...s.notifications,
         ]
-        return { ...s, habits, notifications }
+        return { ...s, habits, notifications, xp:Math.max(0,s.xp-refund),xpToday:{...s.xpToday,[today]:Math.max(0,(s.xpToday[today]||0)-refund)} }
       })
     },
     [setWithAchievements],
@@ -376,6 +405,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const key = dayKey(new Date())
     setWithAchievements((s) => {
       const todayTodos = s.todos[key] || []
+      if (!todayTodos.some(t=>t.id===id)) return s
       const nextTodos = todayTodos.map(t => t.id === id ? { ...t, completed: !t.completed } : t)
       
       const todo = nextTodos.find(t => t.id === id)
@@ -384,7 +414,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       return {
         ...s,
         todos: { ...s.todos, [key]: nextTodos },
-        xp
+        xp, xpToday:{...s.xpToday,[key]:Math.max(0,(s.xpToday[key]||0)+(todo?.completed?5:-5))}
       }
     })
   }, [setWithAchievements])
@@ -419,7 +449,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const email = state.notificationSettings.email.trim()
     if (!email) return { ok: false, message: 'Add an email address first.' }
 
-    const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? '' : null)
+    if(baseUrl===null)return {ok:false,message:'Email/SMS delivery is not available on static hosting.'}
     try {
       const response = await fetch(`${baseUrl}/api/email/test`, {
         method: 'POST',
@@ -471,6 +502,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const value: AppContextValue = {
     state,
+    mode,persistenceStatus,enterGuest,exitSession,
     activeView,
     setActiveView,
     sidebarCollapsed,

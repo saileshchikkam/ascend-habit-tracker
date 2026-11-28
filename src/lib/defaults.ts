@@ -1,4 +1,5 @@
 import type { Achievement, AppState } from '../types'
+import { format } from 'date-fns'
 
 export const ACHIEVEMENT_DEFS: Omit<Achievement, 'unlocked' | 'unlockedAt'>[] = [
   {
@@ -83,7 +84,7 @@ export function createInitialState(): AppState {
     focusSessions: 0,
     focusMinutes: 0,
     xpToday: {},
-    lastActiveDate: new Date().toISOString().slice(0, 10),
+    lastActiveDate: format(new Date(), 'yyyy-MM-dd'),
     streakFreezes: 2,
     onboardingComplete: false,
   }

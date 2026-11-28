@@ -3,7 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
-  writeBatch,
+  runTransaction,
 } from 'firebase/firestore'
 import { db } from './firebase'
 import type { AppState, Habit, JournalEntry, Achievement, InAppNotification, Todo } from '../types'
@@ -11,7 +11,7 @@ import { createInitialState } from './defaults'
 import { recomputeAllHabits } from './rehydrate'
 import { applyDailyRollover } from './habits'
 
-export async function fetchStateFromFirestore(userId: string): Promise<AppState> {
+export async function fetchStateFromFirestore(userId: string): Promise<{state: AppState; revision:number}> {
   const base = createInitialState()
   try {
     const userRef = doc(db, 'users', userId)
@@ -21,9 +21,14 @@ export async function fetchStateFromFirestore(userId: string): Promise<AppState>
 
     if (userSnap.exists()) {
       const userData = userSnap.data()
+      if (userData.ascendV4 && Number.isInteger(userData.ascendRevision)) {
+        const snapshot = userData.ascendV4 as AppState
+        return {state:applyDailyRollover({...base,...snapshot,habits:recomputeAllHabits(snapshot.habits),notificationSettings:{...base.notificationSettings,...snapshot.notificationSettings}}),revision:userData.ascendRevision}
+      }
+      const {ascendV4: _snapshot, ascendRevision: _revision, ...legacy} = userData
       state = {
         ...state,
-        ...userData,
+        ...legacy,
         notificationSettings: {
           ...base.notificationSettings,
           ...userData.notificationSettings,
@@ -34,9 +39,7 @@ export async function fetchStateFromFirestore(userId: string): Promise<AppState>
     // Fetch habits
     const habitsSnap = await getDocs(collection(db, 'users', userId, 'habits'))
     const habits = habitsSnap.docs.map(d => d.data() as Habit)
-    if (habits.length) {
-      state.habits = recomputeAllHabits(habits)
-    }
+    state.habits = recomputeAllHabits(habits)
 
     // Fetch journal
     const journalSnap = await getDocs(collection(db, 'users', userId, 'journal'))
@@ -61,56 +64,26 @@ export async function fetchStateFromFirestore(userId: string): Promise<AppState>
     })
     state.todos = todos
 
-    return applyDailyRollover(state)
+    return {state:applyDailyRollover(state),revision:0}
   } catch (error) {
     console.error('Error fetching state from Firestore:', error)
-    return base
+    throw error
   }
 }
 
-export async function syncStateToFirestore(userId: string, state: AppState) {
-  try {
-    const batch = writeBatch(db)
-
-    // 1. Sync user-level data
-    const userRef = doc(db, 'users', userId)
-    const { habits, journal, achievements, notifications, todos, ...userData } = state
-    batch.set(userRef, userData, { merge: true })
-
-    // 2. Sync habits
-    for (const habit of habits) {
-      const habitRef = doc(db, 'users', userId, 'habits', habit.id)
-      batch.set(habitRef, habit)
-    }
-
-    // 3. Sync journal
-    for (const entry of journal) {
-      const entryRef = doc(db, 'users', userId, 'journal', entry.id)
-      batch.set(entryRef, entry)
-    }
-
-    // 4. Sync achievements
-    for (const achievement of achievements) {
-      const achievementRef = doc(db, 'users', userId, 'achievements', achievement.id)
-      batch.set(achievementRef, achievement)
-    }
-
-    // 5. Sync notifications (limit to most recent 50 to avoid massive batches)
-    const recentNotifications = notifications.slice(0, 50)
-    for (const notification of recentNotifications) {
-      const notificationRef = doc(db, 'users', userId, 'notifications', notification.id)
-      batch.set(notificationRef, notification)
-    }
-
-    // 6. Sync todos
-    for (const [date, items] of Object.entries(todos)) {
-      const todoRef = doc(db, 'users', userId, 'todos', date)
-      batch.set(todoRef, { items })
-    }
-
-    await batch.commit()
-  } catch (error) {
-    console.error('Error syncing state to Firestore:', error)
-  }
+// An authoritative, versioned snapshot avoids resurrecting deleted legacy subcollection records.
+// Legacy documents remain untouched for rollback/export. Refuse conflicting or oversized writes.
+export async function syncStateToFirestore(userId: string, state: AppState, expectedRevision: number): Promise<number> {
+  const serial = JSON.stringify(state)
+  if (new TextEncoder().encode(serial).length > 700000) throw Error('Cloud snapshot exceeds size limit. Export your data.')
+  const snapshot = JSON.parse(serial)
+  const ref = doc(db,'users',userId)
+  return runTransaction(db,async tx=>{
+    const current = await tx.get(ref)
+    const rev = current.data()?.ascendRevision ?? 0
+    if (rev !== expectedRevision) throw Error('Cloud data changed in another session. Export this device backup before reloading.')
+    const next = rev + 1
+    tx.set(ref,{ascendV4:snapshot,ascendRevision:next},{merge:true})
+    return next
+  })
 }
-
