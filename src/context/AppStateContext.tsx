@@ -157,7 +157,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         const loaded=await fetchStateFromFirestore(u.uid)
         if(token!==session.current)return
         revision.current=loaded.revision;cloudAllowed.current=true
-        const next=loaded.state;initialState.current=next;setState(next);setMode('account');setPersistenceStatus('Cloud loaded · device backup enabled')
+        let pending: {revision:number; state:AppState}|null=null
+        try{pending=JSON.parse(localStorage.getItem(accountKey(u.uid)+':pending')||'null')}catch{}
+        const next=pending?.state ? applyDailyRollover(pending.state) : loaded.state
+        initialState.current=pending?.state && pending.revision===loaded.revision ? null : next
+        if(pending?.state && pending.revision!==loaded.revision)cloudAllowed.current=false
+        setState(next);setMode('account');setPersistenceStatus(cloudAllowed.current?'Cloud loaded · device backup enabled':'Unsynced device backup · cloud changed; export before resolving conflict')
       }catch{
         if(token!==session.current)return
         const next=loadState(accountKey(u.uid));initialState.current=next;setState(next);setMode('account')
@@ -171,7 +176,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const saved=saveState(state,key)
     if(!saved)setPersistenceStatus('Device storage unavailable · export your data')
     if(mode==='guest'){if(saved)setPersistenceStatus('Device only · saved in this browser');return}
-    if(state===initialState.current || !userId || !cloudAllowed.current)return
+    if(!userId || state===initialState.current)return
+    try{localStorage.setItem(accountKey(userId)+':pending',JSON.stringify({revision:revision.current,state}))}catch{}
+    if(!cloudAllowed.current)return
     const token=session.current
     const timer=window.setTimeout(()=>{
       queue.current=queue.current.catch(()=>{}).then(async()=>{
@@ -179,7 +186,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         try{
           setPersistenceStatus('Syncing…')
           const next=await syncStateToFirestore(userId,state,revision.current)
-          if(token===session.current){revision.current=next;setPersistenceStatus(saved?'Cloud synced · device backup saved':'Cloud synced · device backup unavailable')}
+          if(token===session.current){revision.current=next;try{const key=accountKey(userId)+':pending';const p=JSON.parse(localStorage.getItem(key)||'null');if(p&&JSON.stringify(p.state)===JSON.stringify(state))localStorage.removeItem(key);else if(p)localStorage.setItem(key,JSON.stringify({...p,revision:next}))}catch{}setPersistenceStatus(saved?'Cloud synced · device backup saved':'Cloud synced · device backup unavailable')}
         }catch{
           if(token===session.current){cloudAllowed.current=false;setPersistenceStatus('Cloud sync paused · export device backup before reloading')}
         }

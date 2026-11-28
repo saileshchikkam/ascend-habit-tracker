@@ -83,7 +83,7 @@ export async function syncStateToFirestore(userId: string, state: AppState, expe
     const rev = current.data()?.ascendRevision ?? 0
     if (rev !== expectedRevision) throw Error('Cloud data changed in another session. Export this device backup before reloading.')
     const next = rev + 1
-    tx.set(ref,{ascendV4:snapshot,ascendRevision:next},{merge:true})
+    tx.set(ref,{ascendV4:snapshot,ascendRevision:next},{mergeFields:['ascendV4','ascendRevision']})
     return next
   })
 }
