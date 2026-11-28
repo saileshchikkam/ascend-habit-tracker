@@ -22,7 +22,7 @@ export function OnboardingView() {
       color: meta.color,
       xpReward: meta.xpReward,
     })
-    updateNotificationSettings({ reminderTime, browserEnabled: true })
+    updateNotificationSettings({ reminderTime, browserEnabled: false })
     completeOnboarding()
   }
 

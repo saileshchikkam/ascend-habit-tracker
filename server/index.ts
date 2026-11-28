@@ -8,7 +8,7 @@ import { buildDailyEmailHtml } from './templates.js'
 const app = express()
 const port = Number(process.env.PORT || 8787)
 
-app.use(cors())
+app.use(cors({origin: ['http://localhost:5173','http://127.0.0.1:5173']}))
 app.use(express.json())
 
 app.get('/api/health', (_req, res) => {
@@ -92,6 +92,6 @@ app.post('/api/sms/alert', async (req, res) => {
   }
 })
 
-app.listen(port, () => {
+app.listen(port, '127.0.0.1', () => {
   console.log(`ASCEND API listening on http://localhost:${port}`)
 })

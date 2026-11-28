@@ -50,7 +50,7 @@ function SectionHeader({ icon: Icon, label, color }: { icon: React.ElementType; 
 }
 
 export function SettingsView() {
-  const { state, updateNotificationSettings } = useAppState()
+  const { mode, persistenceStatus, exitSession, state, updateNotificationSettings } = useAppState()
   const ns = state.notificationSettings
 
   // Profile state
@@ -113,13 +113,8 @@ export function SettingsView() {
   const handleExportData = () => {
     const exportData = {
       exportedAt: new Date().toISOString(),
-      habits: state.habits,
-      journal: state.journal,
-      moodByDate: state.moodByDate,
-      xp: state.xp,
-      focusSessions: state.focusSessions,
-      focusMinutes: state.focusMinutes,
-      achievements: state.achievements.filter((a) => a.unlocked),
+      schema: 4,
+      ...state,
     }
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -132,7 +127,7 @@ export function SettingsView() {
   }
 
   const handleLogout = async () => {
-    await auth.signOut()
+    await exitSession()
   }
 
   // Check if user signed in with email (can change password)
@@ -354,11 +349,11 @@ export function SettingsView() {
           className="flex w-full items-center gap-3 rounded-2xl border border-v-red/20 bg-v-red/5 px-4 py-3 text-sm font-semibold text-v-red hover:bg-v-red/10 transition-all"
         >
           <LogOut className="h-4 w-4" />
-          Sign out
+          {mode === 'guest' ? 'Exit device mode' : 'Sign out'}
         </button>
 
         <div className="text-xs text-v-muted pt-1">
-          Your data is synced to Firebase Firestore and backed up locally in your browser.
+          {persistenceStatus}. Guest data is separate from account data. Export before clearing browser storage.
         </div>
       </div>
 

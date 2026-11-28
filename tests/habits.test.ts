@@ -1,0 +1,11 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {computeStreak,computeBestStreak,normalizeHabit,applyDailyRollover,dayKey,isHabitCompletedOn} from '../src/lib/habits'
+import {createInitialState} from '../src/lib/defaults'
+import {loadState,saveState,guestKey,accountKey} from '../src/lib/storage'
+test('uncompleted today preserves yesterday streak',()=>{const h={'2026-11-28':{completed:true},'2026-11-29':{completed:false}};assert.equal(computeStreak(h,new Date(2026,10,29,12)),1)})
+test('frozen day bridges but does not count',()=>{const h={'2026-11-27':{completed:true},'2026-11-28':{completed:false,frozen:true},'2026-11-29':{completed:true}};assert.equal(computeStreak(h,new Date(2026,10,29,12)),2);assert.equal(computeBestStreak(h),2)})
+test('rollover freezes an existing streak and preserves past XP',()=>{const habit=normalizeHabit({id:'h',createdAt:'2026-11-26',completions:{'2026-11-27':true}},'2026-11-28');const s={...createInitialState(),lastActiveDate:'2026-11-28',habits:[habit],xpToday:{'2026-11-27':15}};const next=applyDailyRollover(s,'2026-11-29');assert.equal(next.habits[0].completionHistory['2026-11-28'].frozen,true);assert.equal(next.habits[0].streak,1);assert.equal(next.streakFreezes,1);assert.equal(next.xpToday['2026-11-27'],15);assert.equal(applyDailyRollover(next,'2026-11-29'),next)})
+test('rich history overrides legacy map',()=>{const h=normalizeHabit({id:'h',completions:{'2026-11-29':true},completionHistory:{'2026-11-29':{completed:false}}},'2026-11-29');assert.equal(isHabitCompletedOn(h,'2026-11-29'),false)})
+test('local day key',()=>assert.equal(dayKey(new Date(2026,10,29,0,5)),'2026-11-29'))
+test('storage isolation and empty arrays',()=>{const store=new Map<string,string>();Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:(k:string)=>store.get(k)??null,setItem:(k:string,v:string)=>store.set(k,v)}});const s=createInitialState();saveState({...s,xp:15,onboardingComplete:true},guestKey);saveState({...s,xp:99},accountKey('a'));assert.equal(loadState(guestKey).xp,15);assert.equal(loadState(accountKey('a')).xp,99);assert.equal(loadState(accountKey('b')).xp,0);assert.deepEqual(loadState(guestKey).habits,[])})

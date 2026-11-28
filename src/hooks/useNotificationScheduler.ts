@@ -74,7 +74,7 @@ export function useNotificationScheduler() {
             pushNotification('Daily reminder', body, 'info')
 
             // Trigger Email if enabled
-            if (ns.emailEnabled && ns.emailDaily) {
+            if (import.meta.env.DEV && ns.emailEnabled && ns.emailDaily) {
               const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
               fetch(`${baseUrl}/api/email/daily`, {
                 method: 'POST',
@@ -95,7 +95,7 @@ export function useNotificationScheduler() {
               pushNotification('Streak protection', body, 'warning')
 
               // Trigger SMS if enabled
-              if (ns.smsEnabled && ns.smsStreakWarnings) {
+              if (import.meta.env.DEV && ns.smsEnabled && ns.smsStreakWarnings) {
                 const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
                 fetch(`${baseUrl}/api/sms/alert`, {
                   method: 'POST',
@@ -113,7 +113,7 @@ export function useNotificationScheduler() {
         if (lastInAppNudge.current !== dedupe) {
           lastInAppNudge.current = dedupe
           const body = 'Pulse check: step back into your system.'
-          sendBrowserNotification('ASCEND', body)
+          if(ns.browserEnabled && !inQuietHours(now,ns.quietStart,ns.quietEnd))sendBrowserNotification('ASCEND', body)
           pushNotification('Inactivity nudge', body, 'info')
         }
       }
